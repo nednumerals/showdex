@@ -10,6 +10,8 @@
  * * Refreshes whenever a new request arrives: the instant policy advice first, then (when "Auto search" is
  *   on and the turn timer allows) the slower one-turn lookahead for the same request, which replaces it.
  * * Shows the mode: Bo1 (closed sheets, the opponent's sets are guessed) or Bo3 (open team sheets).
+ * * Your Calcdex edits count: an item / ability you set for an opponent, moves you changed or a preset you
+ *   picked are sent along (`overrides`), kept in every guess at their sets, and the advice is asked again.
  * * Model menu: "Auto" uses the advisor's recommendation for this battle's format and mode (measured
  *   head-to-head results, `porygonz/ovgc/models.py`), or pick any model; the pick is remembered per format.
  */
@@ -18,8 +20,10 @@ import * as React from 'react';
 import cx from 'classnames';
 import { Button } from '@showdex/components/ui';
 import { HttpMethod } from '@showdex/consts/core';
+import { CalcdexContext } from '@showdex/components/calc/CalcdexContext/CalcdexContext';
 import { detectClassicHost, detectPreactHost } from '@showdex/utils/host';
 import { runtimeFetch } from '@showdex/utils/core';
+import { calcdexOverrides } from './calcdexOverrides';
 import styles from './PorygonzAdvisor.module.scss';
 
 export const PORYGONZ_ADVISOR_URL = 'http://127.0.0.1:8765';
@@ -40,8 +44,11 @@ interface AdvisorLine {
 interface AssumedField {
   name: string;
   seen: boolean;
+  /** set by you in the Calcdex */
+  you?: boolean;
   percent: number | null;
 }
+
 
 interface AssumedSet {
   mon: string;
@@ -118,6 +125,10 @@ interface AdvisorResponse {
   run?: string;
   model?: string;
   model_id?: string;
+  /** opponents whose set includes your Calcdex edits -> which fields */
+  overrides?: Record<string, string[]>;
+  /** Calcdex edits the advisor couldn't use (e.g. a move outside the format's movepool) */
+  overrides_ignored?: string[];
   format?: string;
   chosen?: 'auto' | 'manual';
   recommended?: Recommendation;
@@ -203,7 +214,7 @@ const setDependent = (topIn?: string): boolean => {
 const pct = (x?: number | null) => (typeof x === 'number' ? `${Math.round(x * 100)}%` : '--');
 
 // "Leftovers (seen)" / "Leftovers 88%" / "Leftovers" (no usage figure)
-const field = (f?: AssumedField) => (!f?.name ? '?' : f.seen ? `${f.name} (seen)`
+const field = (f?: AssumedField) => (!f?.name ? '?' : f.seen ? `${f.name} (seen)` : f.you ? `${f.name} (you)`
   : typeof f.percent === 'number' ? `${f.name} ${Math.round(f.percent)}%` : f.name);
 
 export const PorygonzAdvisor = ({
@@ -217,6 +228,12 @@ export const PorygonzAdvisor = ({
   const [autoSearch, setAutoSearch] = React.useState(true);
   const [searching, setSearching] = React.useState(false);
   const format = roomFormat(battleId);
+  const calcdex = React.useContext(CalcdexContext);
+  const foeKey = (getRoom(battleId)?.request?.side?.id === 'p2' ? 'p1' : 'p2') as 'p1' | 'p2';
+  const foePokemon = calcdex?.state?.[foeKey]?.pokemon;
+  const battlePresets = calcdex?.presets?.presets;
+  const overrides = React.useMemo(() => calcdexOverrides(foePokemon, battlePresets), [battlePresets, foePokemon]);
+  const overridesKey = JSON.stringify(overrides);
   const [pick, setPick] = React.useState<string>(() => loadPick(format));
   const [models, setModels] = React.useState<ModelsResponse>(null);
   const lastKey = React.useRef<string>(null);
@@ -251,6 +268,7 @@ export const PorygonzAdvisor = ({
           search,
           k: 3,
           model: pick,
+          ...(Object.keys(overrides).length && { overrides }),
         }),
       });
 
@@ -277,7 +295,7 @@ export const PorygonzAdvisor = ({
       setLoading(false);
       setSearching(false);
     }
-  }, [battleId, pick]);
+  }, [battleId, overrides, pick]);
 
   // the model menu: what the advisor has, and what it recommends for this battle (refreshed now and then,
   // so a new run or eval shows up without reloading)
@@ -330,7 +348,7 @@ export const PorygonzAdvisor = ({
         return;
       }
 
-      const key = `${request.rqid ?? ''}:${room.battle.stepQueue?.length ?? 0}`;
+      const key = `${request.rqid ?? ''}:${room.battle.stepQueue?.length ?? 0}:${overridesKey}`;
 
       if (key === lastKey.current || inFlight.current) {
         return; // (busy: try again on the next tick, so a new turn is never skipped)
@@ -352,7 +370,12 @@ export const PorygonzAdvisor = ({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [ask, autoSearch, battleId, enabled]);
+  }, [ask, autoSearch, battleId, enabled, overridesKey]);
+
+  // an edit in the Calcdex: search again for this request too
+  React.useEffect(() => {
+    searchedRqid.current = null;
+  }, [overridesKey]);
 
   const room = getRoom(battleId);
 
@@ -475,6 +498,13 @@ export const PorygonzAdvisor = ({
       }
 
       {
+        !error && !!result?.overrides_ignored?.length &&
+        <div className={styles.note}>
+          Calcdex edits not used: {result.overrides_ignored.join('; ')}
+        </div>
+      }
+
+      {
         !error && result?.kind === 'wait' &&
         <div className={styles.empty}>waiting for the opponent</div>
       }
@@ -571,7 +601,10 @@ export const PorygonzAdvisor = ({
       {
         !error && !!result?.assumed?.length &&
         <div className={styles.watch}>
-          <div className={styles.watchTitle} title="the sets the advice assumes; revealed parts are marked seen, the rest come from ladder usage">
+          <div
+            className={styles.watchTitle}
+            title="the sets the advice assumes: revealed parts marked (seen), your Calcdex edits (you), the rest from ladder usage - edit the opponent's set in the Calcdex to change it"
+          >
             Assumed sets
           </div>
           {result.assumed.map((a) => (
