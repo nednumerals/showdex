@@ -12,3 +12,4 @@ export * from './PokeInfo';
 export * from './PokeMoves';
 export * from './PokeStats';
 export * from './SideControls';
+export * from './PorygonzAdvisor';

@@ -5,6 +5,7 @@ import {
   usePokemonBundledPresetQuery,
   usePokemonFormatPresetQuery,
   usePokemonFormatStatsQuery,
+  usePokemonMetaRollUsageQuery,
   usePokemonRandomsPresetQuery,
   usePokemonRandomsStatsQuery,
 } from '@showdex/redux/services';
@@ -258,6 +259,18 @@ export const useBattlePresets = (
     skip: shouldSkipFormatStats,
   });
 
+  // porygonz: the Champions in-game ladder's usage (MetaRoll) - first in line for Champions formats
+  const shouldSkipMetaRoll = shouldSkipAny || !champions;
+
+  const {
+    data: metaRollUsages,
+  } = usePokemonMetaRollUsageQuery({
+    gen,
+    format,
+  }, {
+    skip: shouldSkipMetaRoll,
+  });
+
   const {
     data: randomsPresets,
     isUninitialized: randomsPresetsPending,
@@ -289,6 +302,7 @@ export const useBattlePresets = (
     }
 
     const output = [
+      ...((!shouldSkipMetaRoll && metaRollUsages) || []),
       // scope storage (Teambuilder) presets to the current format so cross-format Teambuilder entries
       // (e.g. a saved gen9ou set) don't appear in a gen9championsou Honkdex; presets without a format
       // tag pass through presetFormatMatches() unchanged (they're treated as format-agnostic)
@@ -315,6 +329,8 @@ export const useBattlePresets = (
     bundledPresets,
     formatPresets,
     formatStats,
+    metaRollUsages,
+    shouldSkipMetaRoll,
     genlessFormat,
     includeOtherMetaPresets,
     legalFormat,
@@ -357,11 +373,13 @@ export const useBattlePresets = (
       // championsbss) are excluded when the Honkdex is set to championsou
       // see the presets memo: a Champions Honkdex skips formatStats, but the RTK hook still returns cached
       // gen9ou usage — drop it when skipped so Great Tusk's gen9ou usage doesn't leak into formeUsages
-      : [...((!shouldSkipFormatStats && formatStats) || []), ...(bundledPresets || []).filter((p) => (
+      : [...((!shouldSkipMetaRoll && metaRollUsages) || []), ...((!shouldSkipFormatStats && formatStats) || []), ...(bundledPresets || []).filter((p) => (
         p?.source === 'usage' && presetFormatMatches(genlessFormat, p)
       ))]
   ), [
     bundledPresets,
+    metaRollUsages,
+    shouldSkipMetaRoll,
     shouldSkipFormatStats,
     formatStats,
     genlessFormat,

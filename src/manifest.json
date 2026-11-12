@@ -21,13 +21,18 @@
   "permissions": [
     "*://play.pokemonshowdown.com/*",
     "*://*.psim.us/*",
-    "*://play.radicalred.net/*"
+    "*://play.radicalred.net/*",
+    "*://localhost/*",
+    "*://127.0.0.1/*"
   ],
 
   "host_permissions": [
     "https://play.pokemonshowdown.com/*",
     "https://pkmn.github.io/*",
-    "https://bake.dex.tize.io/*"
+    "https://bake.dex.tize.io/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://metaroll.app/*"
   ],
 
   "externally_connectable": {

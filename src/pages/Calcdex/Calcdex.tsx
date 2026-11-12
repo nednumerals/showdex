@@ -13,6 +13,7 @@ import {
   CloseButton,
   FieldCalc,
   PlayerCalc,
+  PorygonzAdvisor,
   useCalcdexContext,
   useCalcdexSize,
 } from '@showdex/components/calc';
@@ -219,6 +220,9 @@ export const Calcdex = ({
           playerKey={topKey}
           opponentKey={bottomKey}
         />
+
+        {/* porygonz: the engine's top 3 choices for this turn (needs `train.py advise` running) */}
+        <PorygonzAdvisor battleId={battleId} />
 
         <PiconRackSortableContext playerKey={bottomKey}>
           <PlayerCalc

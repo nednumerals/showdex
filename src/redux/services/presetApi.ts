@@ -12,11 +12,15 @@ import {
   transformBundlePresetResponse,
   transformFormatPresetResponse,
   transformFormatStatsResponse,
+  type MetaRollAllResponse,
+  transformMetaRollResponse,
   transformPresetResponse,
   transformRandomsPresetResponse,
   transformRandomsStatsResponse,
 } from '@showdex/redux/transformers';
-import { env } from '@showdex/utils/core';
+import { env, runtimeFetch } from '@showdex/utils/core';
+
+export const METAROLL_ALL_URL = 'https://metaroll.app/api/v1/all.json';
 import { pkmnApi } from './pkmnApi';
 import { PokemonReduxTagType } from './tagTypes';
 
@@ -49,6 +53,21 @@ export const presetApi = pkmnApi.injectEndpoints({
       providesTags: createTagProvider(PokemonReduxTagType.Preset),
     }),
 
+    // porygonz: Pokemon Champions in-game ranked ladder usage from MetaRoll (https://metaroll.app)
+    pokemonMetaRollUsage: build.query<CalcdexPokemonPreset[], PkmnApiSmogonPresetRequest>({
+      queryFn: async (args) => {
+        try {
+          const response = await runtimeFetch<MetaRollAllResponse>(METAROLL_ALL_URL);
+          return { data: response.ok ? transformMetaRollResponse(response.json(), args.gen, args.format) : [] };
+        } catch (error) {
+          return { data: [] as CalcdexPokemonPreset[] }; // offline / blocked: fall back to Showdex's own presets
+        }
+      },
+
+      keepUnusedDataFor: 3600,
+      providesTags: createTagProvider(PokemonReduxTagType.Preset),
+    }),
+
     pokemonRandomsPreset: build.query<CalcdexPokemonPreset[], PkmnApiSmogonPresetRequest>({
       queryFn: buildPresetQuery<PkmnApiSmogonRandomsPresetResponse>(
         'smogon',
@@ -75,6 +94,7 @@ export const {
   usePokemonBundledPresetQuery,
   usePokemonFormatPresetQuery,
   usePokemonFormatStatsQuery,
+  usePokemonMetaRollUsageQuery,
   usePokemonRandomsPresetQuery,
   usePokemonRandomsStatsQuery,
 } = presetApi;

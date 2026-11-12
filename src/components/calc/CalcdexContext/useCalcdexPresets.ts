@@ -1,3 +1,4 @@
+import { METAROLL_PRESET_NAME } from '@showdex/redux/transformers';
 import * as React from 'react';
 import { type ShowdexCalcdexSettings } from '@showdex/interfaces/app';
 import {
@@ -537,6 +538,21 @@ export const useCalcdexPresets = (
               [preset] = allFormatPresets;
             }
           }
+        }
+
+        // porygonz: in Champions, assume what the in-game ladder plays (MetaRoll usage) over Showdex's presets,
+        // unless the set came from the server (our own team, or an opponent's open team sheet); revealed moves &
+        // items are still applied on top by applyPreset()
+        if (
+          !randoms
+            && usage?.calcdexId
+            && usage.name === METAROLL_PRESET_NAME
+            && preset?.source !== 'server'
+            && preset?.calcdexId !== usage.calcdexId
+        ) {
+          preset = usage;
+          pokemon.autoPreset = true;
+          pokemon.autoPresetId = null;
         }
 
         // no smogon presets are available at this point, so apply the usage if we have it
