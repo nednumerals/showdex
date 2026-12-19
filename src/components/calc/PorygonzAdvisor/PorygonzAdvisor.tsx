@@ -12,6 +12,9 @@
  * * Shows the mode: Bo1 (closed sheets, the opponent's sets are guessed) or Bo3 (open team sheets).
  * * Your Calcdex edits count: an item / ability you set for an opponent, moves you changed or a preset you
  *   picked are sent along (`overrides`), kept in every guess at their sets, and the advice is asked again.
+ * * Bo1: when the opponent's six are a team paste the advisor has, it says so and you can presume that team
+ *   (its sets are used; what the battle shows still wins, and contradictions are listed) or keep the sheet
+ *   closed (the default). The choice is per battle (`known_team`).
  * * Model menu: "Auto" uses the advisor's recommendation for this battle's format and mode (measured
  *   head-to-head results, `porygonz/ovgc/models.py`), or pick any model; the pick is remembered per format.
  */
@@ -46,6 +49,10 @@ interface AssumedField {
   seen: boolean;
   /** set by you in the Calcdex */
   you?: boolean;
+  /** proved by the battle (no Life Orb recoil, outsped something only a Choice Scarf could, ...) */
+  deduced?: boolean;
+  /** from the team paste you chose to presume */
+  known?: boolean;
   percent: number | null;
 }
 
@@ -102,6 +109,16 @@ interface ModelsResponse {
   error?: string;
 }
 
+interface KnownTeam {
+  id: string;
+  name: string;
+  /** one of your own pastes (user-*.txt) */
+  user: boolean;
+  format: string;
+  /** the presumed paste only: where the battle contradicts it */
+  conflicts?: string[];
+}
+
 interface AdvisorResponse {
   turn?: number;
   kind?: 'move' | 'preview' | 'wait';
@@ -116,7 +133,7 @@ interface AdvisorResponse {
   blocked?: BlockedMove[];
   /** plays ranked last because they help the opponent (an Intimidate into Defiant / Competitive) */
   backfire?: BlockedMove[];
-  /** team-preview notes, e.g. an Intimidate lead into a likely Defiant */
+  /** notes: at team preview e.g. an Intimidate lead into a likely Defiant; in battle what it proved about items */
   notes?: string[];
   /** the opponent's uncommon choices seen so far: the advice then weighs unusual sets more */
   offmeta?: { seen: string[]; flatness: number };
@@ -129,6 +146,11 @@ interface AdvisorResponse {
   overrides?: Record<string, string[]>;
   /** Calcdex edits the advisor couldn't use (e.g. a move outside the format's movepool) */
   overrides_ignored?: string[];
+  /** Bo1: team pastes whose six species are the opponent's */
+  known_teams?: KnownTeam[];
+  /** Bo1: the paste presumed for this advice */
+  known_team?: KnownTeam;
+  known_team_ignored?: string;
   format?: string;
   chosen?: 'auto' | 'manual';
   recommended?: Recommendation;
@@ -214,7 +236,8 @@ const setDependent = (topIn?: string): boolean => {
 const pct = (x?: number | null) => (typeof x === 'number' ? `${Math.round(x * 100)}%` : '--');
 
 // "Leftovers (seen)" / "Leftovers 88%" / "Leftovers" (no usage figure)
-const field = (f?: AssumedField) => (!f?.name ? '?' : f.seen ? `${f.name} (seen)` : f.you ? `${f.name} (you)`
+const field = (f?: AssumedField) => (!f?.name ? '?' : f.seen ? `${f.name} (seen)` : f.deduced ? `${f.name} (deduced)`
+  : f.you ? `${f.name} (you)` : f.known ? `${f.name} (paste)`
   : typeof f.percent === 'number' ? `${f.name} ${Math.round(f.percent)}%` : f.name);
 
 export const PorygonzAdvisor = ({
@@ -235,6 +258,8 @@ export const PorygonzAdvisor = ({
   const overrides = React.useMemo(() => calcdexOverrides(foePokemon, battlePresets), [battlePresets, foePokemon]);
   const overridesKey = JSON.stringify(overrides);
   const [pick, setPick] = React.useState<string>(() => loadPick(format));
+  // Bo1: the team paste presumed for the opponent ('' = closed sheet), per battle
+  const [knownTeam, setKnownTeam] = React.useState<string>('');
   const [models, setModels] = React.useState<ModelsResponse>(null);
   const lastKey = React.useRef<string>(null);
   const searchedRqid = React.useRef<number>(null);
@@ -269,6 +294,7 @@ export const PorygonzAdvisor = ({
           k: 3,
           model: pick,
           ...(Object.keys(overrides).length && { overrides }),
+          ...(!!knownTeam && { known_team: knownTeam }),
         }),
       });
 
@@ -295,7 +321,7 @@ export const PorygonzAdvisor = ({
       setLoading(false);
       setSearching(false);
     }
-  }, [battleId, overrides, pick]);
+  }, [battleId, knownTeam, overrides, pick]);
 
   // the model menu: what the advisor has, and what it recommends for this battle (refreshed now and then,
   // so a new run or eval shows up without reloading)
@@ -348,7 +374,7 @@ export const PorygonzAdvisor = ({
         return;
       }
 
-      const key = `${request.rqid ?? ''}:${room.battle.stepQueue?.length ?? 0}:${overridesKey}`;
+      const key = `${request.rqid ?? ''}:${room.battle.stepQueue?.length ?? 0}:${overridesKey}:${knownTeam}`;
 
       if (key === lastKey.current || inFlight.current) {
         return; // (busy: try again on the next tick, so a new turn is never skipped)
@@ -370,12 +396,17 @@ export const PorygonzAdvisor = ({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [ask, autoSearch, battleId, enabled, overridesKey]);
+  }, [ask, autoSearch, battleId, enabled, knownTeam, overridesKey]);
 
-  // an edit in the Calcdex: search again for this request too
+  // an edit in the Calcdex, or a team presumed / dropped: search again for this request too
   React.useEffect(() => {
     searchedRqid.current = null;
-  }, [overridesKey]);
+  }, [knownTeam, overridesKey]);
+
+  // a new battle: its sheet starts closed
+  React.useEffect(() => {
+    setKnownTeam('');
+  }, [battleId]);
 
   const room = getRoom(battleId);
 
@@ -412,7 +443,7 @@ export const PorygonzAdvisor = ({
               ? 'open team sheets: the opponent\'s real sets are used'
               : 'closed team sheets: the opponent\'s sets are guessed from ladder usage (see Assumed sets)'}
           >
-            {result.sheets === 'bo3-open' ? 'Bo3 · open sheets' : 'Bo1 · guessing sets'}
+            {result.sheets === 'bo3-open' ? 'Bo3 · open sheets' : result.known_team ? 'Bo1 · presumed paste' : 'Bo1 · guessing sets'}
           </span>
         }
 
@@ -476,7 +507,7 @@ export const PorygonzAdvisor = ({
         !!error &&
         <div className={styles.error}>
           {offline
-            ? 'advisor offline - in the porygonz repo run: ~/openVGCengine/.venv/bin/python scripts/ovgc_advisor.py (or .venv/bin/python train.py advise --name <run>)'
+            ? 'advisor offline (nothing on 127.0.0.1:8765) - start it in WSL: cd ~/porygonz && vendor/openVGCengine/.venv/bin/python scripts/advisor.py'
             : error}
         </div>
       }
@@ -494,6 +525,45 @@ export const PorygonzAdvisor = ({
         result.plays_format !== false &&
         <div className={styles.note} title={result.recommended.why}>
           Recommended for this battle: {result.recommended.label} ({result.recommended.why})
+        </div>
+      }
+
+      {
+        !error && result?.sheets === 'bo1-closed' && !!(result.known_teams?.length || knownTeam) &&
+        <div className={styles.note}>
+          <span title="their six species are those of a team paste you have: presume it is that team (its sets are used; what the battle shows still wins) or keep treating the sheet as closed">
+            Recognised team:{' '}
+          </span>
+          <select
+            className={styles.select}
+            value={knownTeam}
+            onChange={(e) => setKnownTeam(e.target.value)}
+          >
+            <option value="">closed sheet (guess their sets)</option>
+            {(result.known_teams || []).map((t) => (
+              <option key={t.id} value={t.id} title={t.id}>
+                presume {t.name}{t.user ? '' : ` (${t.format})`}
+              </option>
+            ))}
+            {
+              !!knownTeam && !(result.known_teams || []).some((t) => t.id === knownTeam) &&
+              <option value={knownTeam}>{knownTeam}</option>
+            }
+          </select>
+        </div>
+      }
+
+      {
+        !error && !!result?.known_team?.conflicts?.length &&
+        <div className={styles.offmeta} title="the battle showed things the presumed paste doesn't have: they're used instead, but it may be another team">
+          Not like the paste: {result.known_team.conflicts.join('; ')}
+        </div>
+      }
+
+      {
+        !error && !!result?.known_team_ignored &&
+        <div className={styles.note}>
+          Presumed team not used: {result.known_team_ignored}
         </div>
       }
 
@@ -603,7 +673,7 @@ export const PorygonzAdvisor = ({
         <div className={styles.watch}>
           <div
             className={styles.watchTitle}
-            title="the sets the advice assumes: revealed parts marked (seen), your Calcdex edits (you), the rest from ladder usage - edit the opponent's set in the Calcdex to change it"
+            title="the sets the advice assumes: revealed parts marked (seen), your Calcdex edits (you), a presumed team paste (paste), the rest from ladder usage - edit the opponent's set in the Calcdex to change it"
           >
             Assumed sets
           </div>
